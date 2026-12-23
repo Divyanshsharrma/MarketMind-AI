@@ -1,14 +1,19 @@
+
 import streamlit as st
 import yfinance as yf
 import pandas as pd
 import numpy as np
 import requests
 import feedparser
+import time
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
 
-# ================= APP CONFIG =================
+# =====================================================
+# MARKETMIND AI V2
+# NSE + BSE | Swing Trading | News + Results Intelligence
+# =====================================================
 
 st.set_page_config(
     page_title="MarketMind AI",
@@ -17,64 +22,131 @@ st.set_page_config(
 )
 
 st.title("📈 MarketMind AI")
-st.subheader("NSE + BSE | Swing Trading Intelligence")
-st.caption("Technical Analysis • News Impact • Company Results • Risk Management")
-
-st.info(
-    "Research tool only. Signals and sentiment are estimates, "
-    "not guaranteed predictions or investment advice."
+st.subheader("NSE + BSE | Intelligent Swing Trading Scanner")
+st.caption(
+    "Technical Analysis • Liquidity • News Impact • "
+    "Quarterly Results • Risk Management"
 )
 
-# ================= STOCK DISCOVERY =================
+st.info(
+    "Research prototype. Signals are estimates based on available "
+    "market data and rules. They are not guaranteed predictions."
+)
+
+# =====================================================
+# CONFIGURATION
+# =====================================================
+
+MIN_PRICE = 10
+MIN_DAILY_TRADED_VALUE = 1_00_00_000  # ₹1 crore
+NEWS_DAYS = 30
+NEWS_CHECK_LIMIT = 30
 
 FALLBACK_STOCKS = [
     "RELIANCE.NS", "TCS.NS", "INFY.NS", "HDFCBANK.NS",
     "ICICIBANK.NS", "SBIN.NS", "ITC.NS", "LT.NS",
     "AXISBANK.NS", "KOTAKBANK.NS", "BHARTIARTL.NS",
-    "TATAMOTORS.NS", "MARUTI.NS", "SUNPHARMA.NS",
-    "TITAN.NS", "NTPC.NS", "POWERGRID.NS", "BEL.NS",
-    "TRENT.NS", "ADANIPORTS.NS", "BAJFINANCE.NS",
-    "WIPRO.NS", "HINDALCO.NS", "ULTRACEMCO.NS",
-    "ONGC.NS", "COALINDIA.NS", "JSWSTEEL.NS",
-    "TATASTEEL.NS", "TECHM.NS", "ASIANPAINT.NS",
-    "CIPLA.NS", "DRREDDY.NS", "DIVISLAB.NS",
-    "LAURUSLABS.NS", "APOLLOHOSP.NS", "MAXHEALTH.NS",
-    "INDUSINDBK.NS", "FEDERALBNK.NS", "IDFCFIRSTB.NS",
-    "PNB.NS", "BANKBARODA.NS", "CANBK.NS",
-    "DLF.NS", "GODREJPROP.NS", "OBEROIRLTY.NS",
-    "POLICYBZR.NS", "PAYTM.NS", "ZOMATO.NS",
-    "JIOFIN.NS", "IRCTC.NS", "IOC.NS", "BPCL.NS",
-    "HINDPETRO.NS", "GRASIM.NS", "SHREECEM.NS",
-    "AMBUJACEM.NS", "ACC.NS", "PIDILITIND.NS",
-    "HAVELLS.NS", "VOLTAS.NS", "DIXON.NS",
-    "TRENT.NS", "DMART.NS", "NYKAA.NS",
+    "MARUTI.NS", "SUNPHARMA.NS", "TITAN.NS", "NTPC.NS",
+    "POWERGRID.NS", "BEL.NS", "TRENT.NS", "ADANIPORTS.NS",
+    "BAJFINANCE.NS", "WIPRO.NS", "HINDALCO.NS",
+    "ULTRACEMCO.NS", "ONGC.NS", "COALINDIA.NS",
+    "JSWSTEEL.NS", "TATASTEEL.NS", "TECHM.NS",
+    "ASIANPAINT.NS", "CIPLA.NS", "DRREDDY.NS",
+    "DIVISLAB.NS", "LAURUSLABS.NS", "APOLLOHOSP.NS",
+    "MAXHEALTH.NS", "INDUSINDBK.NS", "FEDERALBNK.NS",
+    "IDFCFIRSTB.NS", "PNB.NS", "BANKBARODA.NS",
+    "CANBK.NS", "DLF.NS", "GODREJPROP.NS",
+    "OBEROIRLTY.NS", "PAYTM.NS", "JIOFIN.NS",
+    "IRCTC.NS", "IOC.NS", "BPCL.NS", "HINDPETRO.NS",
+    "GRASIM.NS", "SHREECEM.NS", "AMBUJACEM.NS",
+    "ACC.NS", "PIDILITIND.NS", "HAVELLS.NS",
+    "VOLTAS.NS", "DIXON.NS", "DMART.NS", "NYKAA.NS",
     "M&M.NS", "EICHERMOT.NS", "HEROMOTOCO.NS",
     "BAJAJ-AUTO.NS", "TVSMOTOR.NS", "ASHOKLEY.NS",
     "BHEL.NS", "HAL.NS", "BDL.NS", "MAZDOCK.NS",
     "RVNL.NS", "IRFC.NS", "RECLTD.NS", "PFC.NS",
     "SAIL.NS", "NMDC.NS", "VEDL.NS", "HINDZINC.NS",
     "COFORGE.NS", "PERSISTENT.NS", "MPHASIS.NS",
-    "LTIM.NS", "HCLTECH.NS", "TECHM.NS",
-    "MUTHOOTFIN.NS", "CHOLAFIN.NS", "SHRIRAMFIN.NS",
-    "MANAPPURAM.NS", "BANDHANBNK.NS", "AUBANK.NS",
+    "LTIM.NS", "HCLTECH.NS", "MUTHOOTFIN.NS",
+    "CHOLAFIN.NS", "SHRIRAMFIN.NS", "AUBANK.NS",
     "BIOCON.NS", "ALKEM.NS", "TORNTPHARM.NS",
     "LUPIN.NS", "AUROPHARMA.NS", "GLENMARK.NS",
     "YESBANK.NS", "IDBI.NS", "RBLBANK.NS",
     "INDHOTEL.NS", "IRCON.NS", "CONCOR.NS",
-    "GAIL.NS", "PETRONET.NS", "IGL.NS",
-    "MGL.NS", "CUMMINSIND.NS", "ABB.NS",
-    "SIEMENS.NS", "BOSCHLTD.NS", "IOC.NS"
+    "GAIL.NS", "PETRONET.NS", "IGL.NS", "MGL.NS",
+    "CUMMINSIND.NS", "ABB.NS", "SIEMENS.NS",
+    "BOSCHLTD.NS"
 ]
 
+# Company aliases improve news relevance for common companies.
+COMPANY_ALIASES = {
+    "RELIANCE": "Reliance Industries",
+    "TCS": "Tata Consultancy Services",
+    "INFY": "Infosys",
+    "HDFCBANK": "HDFC Bank",
+    "ICICIBANK": "ICICI Bank",
+    "SBIN": "State Bank of India",
+    "ITC": "ITC Limited",
+    "BHARTIARTL": "Bharti Airtel",
+    "BAJFINANCE": "Bajaj Finance",
+    "TATAMOTORS": "Tata Motors",
+    "MARUTI": "Maruti Suzuki",
+    "SUNPHARMA": "Sun Pharma",
+    "LT": "Larsen and Toubro",
+    "TITAN": "Titan Company",
+    "TRENT": "Trent Limited",
+    "ZOMATO": "Eternal Limited Zomato",
+    "PAYTM": "One97 Communications Paytm",
+    "JIOFIN": "Jio Financial Services",
+    "CIPLA": "Cipla Limited",
+    "WIPRO": "Wipro Limited",
+    "HCLTECH": "HCL Technologies",
+    "HINDALCO": "Hindalco Industries",
+    "TATASTEEL": "Tata Steel",
+    "ADANIPORTS": "Adani Ports",
+    "NTPC": "NTPC Limited",
+    "POWERGRID": "Power Grid Corporation",
+    "BEL": "Bharat Electronics",
+    "HAL": "Hindustan Aeronautics",
+    "IRCTC": "IRCTC",
+    "DLF": "DLF Limited",
+    "DMART": "Avenue Supermarts DMart",
+    "INDHOTEL": "Indian Hotels Company"
+}
+
+POSITIVE_WORDS = [
+    "profit rises", "profit jumps", "profit surges",
+    "revenue rises", "revenue jumps", "growth",
+    "beats estimates", "strong results", "upgrade",
+    "bullish", "expansion", "new order", "order win",
+    "dividend", "record profit", "market share gains",
+    "approval", "capacity expansion", "strong demand",
+    "guidance raised", "debt reduced", "buyback"
+]
+
+NEGATIVE_WORDS = [
+    "loss widens", "profit falls", "revenue falls",
+    "decline", "misses estimates", "weak results",
+    "downgrade", "bearish", "fraud", "investigation",
+    "default", "debt concern", "resignation",
+    "regulatory action", "penalty", "sebi action",
+    "guidance cut", "order cancelled", "plant shutdown",
+    "insolvency", "bankruptcy", "accounting irregularities"
+]
+
+# =====================================================
+# STOCK DISCOVERY
+# =====================================================
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def discover_stocks():
-    symbols = set()
+    discovered = set()
+    yahoo_available = False
 
     try:
         query = yf.EquityQuery("eq", ["region", "in"])
 
-        for offset in range(0, 2500, 250):
+        for offset in range(0, 5000, 250):
             data = yf.screen(
                 query,
                 offset=offset,
@@ -88,49 +160,74 @@ def discover_stocks():
             if not quotes:
                 break
 
+            yahoo_available = True
+
             for item in quotes:
                 symbol = item.get("symbol", "")
 
                 if symbol.endswith(".NS") or symbol.endswith(".BO"):
-                    symbols.add(symbol)
+                    discovered.add(symbol)
 
             total = data.get("total", 0)
 
-            if offset + len(quotes) >= total:
+            if total and offset + len(quotes) >= total:
                 break
 
     except Exception:
         pass
 
-    if not symbols:
-        symbols = set(FALLBACK_STOCKS)
+    # Put known liquid stocks first, then add discovered symbols.
+    universe = list(dict.fromkeys(
+        FALLBACK_STOCKS + sorted(discovered)
+    ))
 
-    return sorted(symbols)
+    return universe, len(discovered), yahoo_available
 
 
-# ================= TECHNICAL INDICATORS =================
+# =====================================================
+# TECHNICAL INDICATORS
+# =====================================================
 
 def calculate_indicators(df):
     df = df.copy()
 
-    df["EMA20"] = df["Close"].ewm(span=20, adjust=False).mean()
-    df["EMA50"] = df["Close"].ewm(span=50, adjust=False).mean()
+    df["EMA20"] = df["Close"].ewm(
+        span=20, adjust=False
+    ).mean()
+
+    df["EMA50"] = df["Close"].ewm(
+        span=50, adjust=False
+    ).mean()
 
     delta = df["Close"].diff()
+
     gain = delta.clip(lower=0)
     loss = -delta.clip(upper=0)
 
-    avg_gain = gain.ewm(alpha=1/14, min_periods=14).mean()
-    avg_loss = loss.ewm(alpha=1/14, min_periods=14).mean()
+    avg_gain = gain.ewm(
+        alpha=1 / 14, min_periods=14
+    ).mean()
+
+    avg_loss = loss.ewm(
+        alpha=1 / 14, min_periods=14
+    ).mean()
 
     rs = avg_gain / avg_loss.replace(0, np.nan)
     df["RSI"] = 100 - (100 / (1 + rs))
 
-    ema12 = df["Close"].ewm(span=12, adjust=False).mean()
-    ema26 = df["Close"].ewm(span=26, adjust=False).mean()
+    ema12 = df["Close"].ewm(
+        span=12, adjust=False
+    ).mean()
+
+    ema26 = df["Close"].ewm(
+        span=26, adjust=False
+    ).mean()
 
     df["MACD"] = ema12 - ema26
-    df["MACD_SIGNAL"] = df["MACD"].ewm(span=9, adjust=False).mean()
+
+    df["MACD_SIGNAL"] = df["MACD"].ewm(
+        span=9, adjust=False
+    ).mean()
 
     prev_close = df["Close"].shift(1)
 
@@ -144,10 +241,16 @@ def calculate_indicators(df):
     df["AVG_VOLUME"] = df["Volume"].rolling(20).mean()
     df["HIGH20"] = df["High"].rolling(20).max().shift(1)
 
+    df["AVG_TRADED_VALUE"] = (
+        df["Close"] * df["Volume"]
+    ).rolling(20).mean()
+
     return df
 
 
-# ================= ANALYSE STOCK =================
+# =====================================================
+# ANALYSE ONE STOCK
+# =====================================================
 
 def analyse_one(symbol):
     try:
@@ -168,7 +271,7 @@ def analyse_one(symbol):
 
         required = ["Open", "High", "Low", "Close", "Volume"]
 
-        if not all(c in df.columns for c in required):
+        if not all(col in df.columns for col in required):
             return None
 
         df = calculate_indicators(df)
@@ -181,11 +284,27 @@ def analyse_one(symbol):
         macd = float(last["MACD"])
         macd_signal = float(last["MACD_SIGNAL"])
         atr = float(last["ATR"])
+        volume = float(last["Volume"])
+        avg_volume = float(last["AVG_VOLUME"])
+        traded_value = float(last["AVG_TRADED_VALUE"])
+        high20 = float(last["HIGH20"])
 
-        values = [price, ema20, ema50, rsi, macd, macd_signal, atr]
+        values = [
+            price, ema20, ema50, rsi,
+            macd, macd_signal, atr, traded_value
+        ]
 
-        if not all(np.isfinite(x) for x in values) or atr <= 0:
+        if not all(np.isfinite(x) for x in values):
             return None
+
+        if price <= 0 or atr <= 0:
+            return None
+
+        # Liquidity and price filters.
+        liquidity_ok = (
+            price >= MIN_PRICE
+            and traded_value >= MIN_DAILY_TRADED_VALUE
+        )
 
         score = 0
         reasons = []
@@ -206,24 +325,24 @@ def analyse_one(symbol):
             score += 1
             reasons.append("Healthy RSI")
 
-        if price > float(last["HIGH20"]):
+        if price > high20:
             score += 1
             reasons.append("20-day breakout")
-
-        volume = float(last["Volume"])
-        avg_volume = float(last["AVG_VOLUME"])
 
         if np.isfinite(avg_volume) and avg_volume > 0:
             if volume > avg_volume * 1.2:
                 score += 1
                 reasons.append("Volume confirmation")
 
+        # Illustrative ATR-based risk estimates.
         stop = price - (1.5 * atr)
         risk = price - stop
         target1 = price + (2 * risk)
         target2 = price + (3 * risk)
 
-        if score >= 5 and price > ema20 > ema50:
+        if not liquidity_ok:
+            signal = "AVOID - LOW LIQUIDITY"
+        elif score >= 5 and price > ema20 > ema50:
             signal = "BUY CANDIDATE"
         elif price < ema50 and macd < macd_signal:
             signal = "EXIT WATCH"
@@ -236,8 +355,12 @@ def analyse_one(symbol):
             "Stock": symbol,
             "Price": round(price, 2),
             "Signal": signal,
-            "Score": score,
+            "Technical Score": score,
             "RSI": round(rsi, 1),
+            "EMA20": round(ema20, 2),
+            "EMA50": round(ema50, 2),
+            "Avg Traded Value": round(traded_value, 0),
+            "Liquidity": "PASS" if liquidity_ok else "FAIL",
             "Entry Low": round(price * 0.995, 2),
             "Entry High": round(price * 1.005, 2),
             "Stop Loss": round(stop, 2),
@@ -251,60 +374,93 @@ def analyse_one(symbol):
         return None
 
 
-# ================= NEWS ANALYSIS =================
+# =====================================================
+# NEWS ANALYSIS
+# =====================================================
 
-POSITIVE_WORDS = [
-    "profit rises", "profit jumps", "revenue rises", "growth",
-    "beats estimates", "strong results", "upgrade", "bullish",
-    "expansion", "new order", "order win", "dividend",
-    "record profit", "market share", "positive"
-]
+def score_headline(title):
+    text = title.lower()
 
-NEGATIVE_WORDS = [
-    "loss widens", "profit falls", "revenue falls", "decline",
-    "misses estimates", "weak results", "downgrade", "bearish",
-    "fraud", "investigation", "default", "debt concern",
-    "resignation", "regulatory action", "penalty", "negative"
-]
+    positive = sum(
+        1 for word in POSITIVE_WORDS if word in text
+    )
+
+    negative = sum(
+        1 for word in NEGATIVE_WORDS if word in text
+    )
+
+    return positive, negative
+
+
+def is_recent(item, days=NEWS_DAYS):
+    published = item.get("published_parsed")
+
+    if not published:
+        return False
+
+    try:
+        published_date = datetime(
+            *published[:6], tzinfo=timezone.utc
+        )
+
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+
+        return published_date >= cutoff
+
+    except Exception:
+        return False
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def get_stock_news(symbol):
-    company = symbol.replace(".NS", "").replace(".BO", "")
+    base = symbol.replace(".NS", "").replace(".BO", "")
+    company = COMPANY_ALIASES.get(base, base)
+
+    query = (
+        f'"{company}" stock India '
+        f'after:{(datetime.now() - timedelta(days=NEWS_DAYS)).strftime("%Y-%m-%d")}'
+    )
 
     url = (
         "https://news.google.com/rss/search?q="
-        + quote(company + " stock India company")
+        + quote(query)
         + "&hl=en-IN&gl=IN&ceid=IN:en"
     )
 
     try:
         response = requests.get(
             url,
-            timeout=12,
+            timeout=15,
             headers={"User-Agent": "Mozilla/5.0"}
         )
+
+        response.raise_for_status()
 
         feed = feedparser.parse(response.content)
         articles = []
 
-        for item in feed.entries[:8]:
+        for item in feed.entries:
+            if not is_recent(item):
+                continue
+
             title = item.get("title", "")
             link = item.get("link", "")
-            published = item.get("published", "Date unavailable")
 
-            text = title.lower()
+            if not title or not link:
+                continue
 
-            positive = sum(word in text for word in POSITIVE_WORDS)
-            negative = sum(word in text for word in NEGATIVE_WORDS)
+            positive, negative = score_headline(title)
 
             articles.append({
                 "Headline": title,
-                "Published": published,
+                "Published": item.get("published", "Date unavailable"),
                 "Link": link,
                 "Positive": positive,
                 "Negative": negative
             })
+
+        # Newest first; retain at most 8.
+        articles = articles[:8]
 
         return articles
 
@@ -314,7 +470,7 @@ def get_stock_news(symbol):
 
 def news_impact(articles):
     if not articles:
-        return "NEWS UNAVAILABLE", 0
+        return "UNAVAILABLE", 0
 
     positive = sum(a["Positive"] for a in articles)
     negative = sum(a["Negative"] for a in articles)
@@ -328,7 +484,9 @@ def news_impact(articles):
     return "NEUTRAL", 0
 
 
-# ================= COMPANY RESULTS =================
+# =====================================================
+# QUARTERLY COMPANY RESULTS
+# =====================================================
 
 @st.cache_data(ttl=21600, show_spinner=False)
 def get_company_results(symbol):
@@ -337,93 +495,163 @@ def get_company_results(symbol):
         statement = ticker.quarterly_income_stmt
 
         if statement is None or statement.empty:
-            return {
-                "Revenue Growth": "Unavailable",
-                "Profit Growth": "Unavailable",
-                "Results Impact": "UNAVAILABLE",
-                "Results Detail": "Quarterly financial data not available."
-            }
+            raise ValueError("No quarterly statement")
 
-        def find_row(possible_names):
-            for name in possible_names:
+        def find_row(names):
+            for name in names:
                 if name in statement.index:
                     return name
             return None
 
-        revenue_row = find_row(["Total Revenue", "Operating Revenue"])
-        profit_row = find_row(["Net Income", "Net Income Common Stockholders"])
+        revenue_row = find_row([
+            "Total Revenue",
+            "Operating Revenue",
+            "Total Operating Income"
+        ])
+
+        profit_row = find_row([
+            "Net Income",
+            "Net Income Common Stockholders",
+            "Net Income From Continuing Operation Net Minority Interest"
+        ])
 
         if revenue_row is None or profit_row is None:
-            return {
-                "Revenue Growth": "Unavailable",
-                "Profit Growth": "Unavailable",
-                "Results Impact": "UNAVAILABLE",
-                "Results Detail": "Revenue or net income data not available."
-            }
+            raise ValueError("Required financial rows missing")
 
         revenue = statement.loc[revenue_row].dropna()
         profit = statement.loc[profit_row].dropna()
 
-        def growth(series):
-            if len(series) < 2:
+        def calculate_growth(series, comparison_index):
+            if len(series) <= comparison_index:
                 return None
 
             latest = float(series.iloc[0])
-            previous = float(series.iloc[1])
+            previous = float(series.iloc[comparison_index])
 
             if previous == 0:
                 return None
 
-            return ((latest - previous) / abs(previous)) * 100
+            return (
+                (latest - previous) / abs(previous)
+            ) * 100
 
-        revenue_growth = growth(revenue)
-        profit_growth = growth(profit)
+        # Latest quarter vs previous quarter.
+        revenue_qoq = calculate_growth(revenue, 1)
+        profit_qoq = calculate_growth(profit, 1)
 
-        if revenue_growth is None or profit_growth is None:
-            impact = "LIMITED DATA"
-        elif revenue_growth > 0 and profit_growth > 0:
-            impact = "POSITIVE"
-        elif revenue_growth < 0 and profit_growth < 0:
-            impact = "NEGATIVE"
+        # Latest quarter vs same quarter last year.
+        revenue_yoy = calculate_growth(revenue, 4)
+        profit_yoy = calculate_growth(profit, 4)
+
+        def fmt(value):
+            return (
+                f"{value:+.1f}%"
+                if value is not None else "Unavailable"
+            )
+
+        if revenue_yoy is not None and profit_yoy is not None:
+            if revenue_yoy > 0 and profit_yoy > 0:
+                impact = "POSITIVE"
+            elif revenue_yoy < 0 and profit_yoy < 0:
+                impact = "NEGATIVE"
+            else:
+                impact = "MIXED"
+        elif revenue_qoq is not None and profit_qoq is not None:
+            if revenue_qoq > 0 and profit_qoq > 0:
+                impact = "POSITIVE"
+            elif revenue_qoq < 0 and profit_qoq < 0:
+                impact = "NEGATIVE"
+            else:
+                impact = "MIXED"
         else:
-            impact = "MIXED"
+            impact = "LIMITED DATA"
 
-        rev_text = (
-            f"{revenue_growth:+.1f}% QoQ"
-            if revenue_growth is not None else "Unavailable"
-        )
-
-        profit_text = (
-            f"{profit_growth:+.1f}% QoQ"
-            if profit_growth is not None else "Unavailable"
+        latest_period = str(
+            pd.to_datetime(revenue.index[0]).date()
         )
 
         return {
-            "Revenue Growth": rev_text,
-            "Profit Growth": profit_text,
+            "Revenue QoQ": fmt(revenue_qoq),
+            "Profit QoQ": fmt(profit_qoq),
+            "Revenue YoY": fmt(revenue_yoy),
+            "Profit YoY": fmt(profit_yoy),
             "Results Impact": impact,
+            "Latest Period": latest_period,
             "Results Detail": (
-                "Latest reported quarter compared with previous quarter. "
-                "This is not a full fundamental analysis."
+                "Growth is calculated from reported quarterly income "
+                "statement figures. YoY is preferred when available."
             )
         }
 
     except Exception:
         return {
-            "Revenue Growth": "Unavailable",
-            "Profit Growth": "Unavailable",
+            "Revenue QoQ": "Unavailable",
+            "Profit QoQ": "Unavailable",
+            "Revenue YoY": "Unavailable",
+            "Profit YoY": "Unavailable",
             "Results Impact": "UNAVAILABLE",
-            "Results Detail": "Financial data could not be retrieved."
+            "Latest Period": "Unavailable",
+            "Results Detail": (
+                "Quarterly financial data could not be retrieved. "
+                "Do not interpret missing data as good results."
+            )
         }
 
 
-# ================= SIDEBAR =================
+# =====================================================
+# COMBINED DECISION ENGINE
+# =====================================================
+
+def combined_decision(row, news_label, financials):
+    technical = int(row["Technical Score"])
+    liquidity = row["Liquidity"]
+    results = financials.get("Results Impact", "UNAVAILABLE")
+
+    # Technical score contributes up to 6.
+    # News and results add context, not certainty.
+    total = technical
+
+    if news_label == "POSITIVE":
+        total += 1
+    elif news_label == "NEGATIVE":
+        total -= 1
+
+    if results == "POSITIVE":
+        total += 1
+    elif results == "NEGATIVE":
+        total -= 1
+
+    total = max(0, min(8, total))
+
+    if liquidity != "PASS":
+        decision = "AVOID"
+    elif technical >= 5 and news_label != "NEGATIVE" and results != "NEGATIVE":
+        decision = "BUY CANDIDATE"
+    elif row["Signal"] == "EXIT WATCH":
+        decision = "EXIT WATCH"
+    elif technical >= 3:
+        decision = "WAIT"
+    else:
+        decision = "AVOID"
+
+    return decision, total
+
+
+# =====================================================
+# SIDEBAR
+# =====================================================
 
 st.sidebar.header("Scanner Settings")
 
 scan_limit = st.sidebar.selectbox(
     "Maximum stocks to analyse",
-    [50, 100, 200],
+    [50, 100, 200, 300, 500],
+    index=2
+)
+
+news_limit = st.sidebar.selectbox(
+    "Stocks for automatic news/results analysis",
+    [10, 20, 30],
     index=2
 )
 
@@ -433,17 +661,26 @@ refresh = st.sidebar.button(
 )
 
 st.sidebar.caption("Daily candles | Swing trading | 2–20 sessions")
-st.sidebar.caption("News and quarterly results are checked for shortlisted stocks.")
+st.sidebar.caption("Liquidity filter: ₹1 crore average daily traded value")
+st.sidebar.caption("News window: latest 30 days")
 
 
-# ================= RUN SCANNER =================
+# =====================================================
+# RUN SCANNER
+# =====================================================
 
 if refresh or "scan_results" not in st.session_state:
 
     with st.spinner("Discovering NSE and BSE stocks..."):
-        universe = discover_stocks()
+        universe, discovered_count, yahoo_available = discover_stocks()
 
     st.write(f"Discovered symbols: **{len(universe)}**")
+
+    if not yahoo_available:
+        st.warning(
+            "Yahoo discovery was unavailable. The scanner is using "
+            "its curated fallback universe plus any available symbols."
+        )
 
     selected = universe[:scan_limit]
 
@@ -451,7 +688,7 @@ if refresh or "scan_results" not in st.session_state:
     status = st.empty()
     results = []
 
-    with ThreadPoolExecutor(max_workers=6) as executor:
+    with ThreadPoolExecutor(max_workers=5) as executor:
         futures = {
             executor.submit(analyse_one, symbol): symbol
             for symbol in selected
@@ -462,208 +699,404 @@ if refresh or "scan_results" not in st.session_state:
         for i, future in enumerate(as_completed(futures)):
             try:
                 result = future.result()
+
                 if result:
                     results.append(result)
+
             except Exception:
                 pass
 
             progress.progress((i + 1) / total)
-            status.write(f"Analysed {i + 1} of {total} stocks...")
 
-    if results:
-        result_df = pd.DataFrame(results)
+            status.write(
+                f"Processed {i + 1} of {total} stocks..."
+            )
 
-        result_df = result_df.sort_values(
-            ["Score", "RSI"],
-            ascending=[False, True]
+    if not results:
+        st.error(
+            "No stock data received. The data provider may be "
+            "temporarily unavailable. Please try again later."
         )
-
-        st.session_state.scan_results = result_df
-        st.session_state.scan_date = datetime.now().strftime(
-            "%d %b %Y, %I:%M %p"
-        )
-    else:
-        st.error("No stock data received. Please try again later.")
         st.stop()
 
+    result_df = pd.DataFrame(results)
 
-# ================= DISPLAY RESULTS =================
+    # Rank liquid stocks first, then technical score.
+    result_df = result_df.sort_values(
+        ["Liquidity", "Technical Score", "RSI"],
+        ascending=[True, False, True]
+    )
+
+    # Automatic news/results analysis for top technically ranked,
+    # liquid stocks only. This avoids excessive requests.
+    st.info(
+        f"Checking recent news and quarterly results for up to "
+        f"{news_limit} shortlisted stocks..."
+    )
+
+    shortlist = result_df[
+        result_df["Liquidity"] == "PASS"
+    ].head(news_limit)["Stock"].tolist()
+
+    news_results = {}
+
+    news_progress = st.progress(0)
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        jobs = {
+            executor.submit(get_stock_news, symbol): symbol
+            for symbol in shortlist
+        }
+
+        total_news = len(jobs)
+
+        for i, future in enumerate(as_completed(jobs)):
+            symbol = jobs[future]
+
+            try:
+                articles = future.result()
+            except Exception:
+                articles = []
+
+            label, score = news_impact(articles)
+            financials = get_company_results(symbol)
+
+            news_results[symbol] = {
+                "News Sentiment": label,
+                "News Score": score,
+                "Results Impact": financials["Results Impact"],
+                "Revenue YoY": financials["Revenue YoY"],
+                "Profit YoY": financials["Profit YoY"],
+                "Articles": articles,
+                "Financials": financials
+            }
+
+            news_progress.progress((i + 1) / total_news)
+
+    # Attach enrichment to scanner results.
+    result_df["News Sentiment"] = "NOT CHECKED"
+    result_df["Results Impact"] = "NOT CHECKED"
+    result_df["Combined Score"] = result_df["Technical Score"]
+    result_df["Final Decision"] = result_df["Signal"]
+
+    for index, row in result_df.iterrows():
+        symbol = row["Stock"]
+
+        if symbol in news_results:
+            extra = news_results[symbol]
+
+            decision, combined_score = combined_decision(
+                row,
+                extra["News Sentiment"],
+                extra["Financials"]
+            )
+
+            result_df.at[index, "News Sentiment"] = extra["News Sentiment"]
+            result_df.at[index, "Results Impact"] = extra["Results Impact"]
+            result_df.at[index, "Combined Score"] = combined_score
+            result_df.at[index, "Final Decision"] = decision
+
+    result_df = result_df.sort_values(
+        ["Final Decision", "Combined Score", "Technical Score"],
+        ascending=[True, False, False]
+    )
+
+    st.session_state.scan_results = result_df
+    st.session_state.news_results = news_results
+    st.session_state.scan_date = datetime.now().strftime(
+        "%d %b %Y, %I:%M %p"
+    )
+    st.session_state.scanned_universe = len(universe)
+    st.session_state.processed_count = len(selected)
+
+
+# =====================================================
+# DISPLAY RESULTS
+# =====================================================
 
 if "scan_results" in st.session_state:
 
     result_df = st.session_state.scan_results
+    news_results = st.session_state.get("news_results", {})
 
     st.caption("Last scan: " + st.session_state.scan_date)
 
-    buys = result_df[result_df["Signal"] == "BUY CANDIDATE"]
-    waits = result_df[result_df["Signal"] == "WAIT"]
-    exits = result_df[result_df["Signal"] == "EXIT WATCH"]
-    avoids = result_df[result_df["Signal"] == "AVOID"]
+    st.caption(
+        f"Universe: {st.session_state.scanned_universe} symbols | "
+        f"Queued: {st.session_state.processed_count} | "
+        f"Successfully analysed: {len(result_df)}"
+    )
+
+    buys = result_df[result_df["Final Decision"] == "BUY CANDIDATE"]
+    waits = result_df[result_df["Final Decision"] == "WAIT"]
+    exits = result_df[result_df["Final Decision"] == "EXIT WATCH"]
+    avoids = result_df[
+        result_df["Final Decision"].astype(str).str.startswith("AVOID")
+    ]
 
     a, b, c, d = st.columns(4)
+
     a.metric("Stocks Analysed", len(result_df))
     b.metric("Buy Candidates", len(buys))
     c.metric("Wait", len(waits))
     d.metric("Exit Watch", len(exits))
 
     st.divider()
+
+    # -------------------------------------------------
+    # TOP OPPORTUNITIES
+    # -------------------------------------------------
+
     st.subheader("⭐ Top Swing Opportunities")
 
     if buys.empty:
-        st.warning("No strong BUY candidates found. Do not force a trade.")
+        st.warning(
+            "No strong BUY candidates found. Do not force a trade. "
+            "Wait for better setups."
+        )
+
     else:
         for _, row in buys.head(10).iterrows():
+
             with st.container(border=True):
+
                 st.markdown(f"### 🟢 {row['Stock']}")
 
                 x1, x2, x3 = st.columns(3)
-                x1.metric("Reference Price", f"₹{row['Price']:,.2f}")
+
+                x1.metric(
+                    "Reference Price",
+                    f"₹{row['Price']:,.2f}"
+                )
+
                 x2.metric(
                     "Entry Zone",
-                    f"₹{row['Entry Low']:,.2f} – ₹{row['Entry High']:,.2f}"
+                    f"₹{row['Entry Low']:,.2f} – "
+                    f"₹{row['Entry High']:,.2f}"
                 )
-                x3.metric("Technical Score", f"{row['Score']}/6")
+
+                x3.metric(
+                    "Combined Score",
+                    f"{row['Combined Score']}/8"
+                )
 
                 y1, y2, y3 = st.columns(3)
-                y1.metric("Stop Loss", f"₹{row['Stop Loss']:,.2f}")
-                y2.metric("Target 1", f"₹{row['Target 1']:,.2f}")
-                y3.metric("Target 2", f"₹{row['Target 2']:,.2f}")
 
-                st.caption("Why shortlisted: " + row["Reasons"])
+                y1.metric(
+                    "Stop Loss",
+                    f"₹{row['Stop Loss']:,.2f}"
+                )
+
+                y2.metric(
+                    "Target 1",
+                    f"₹{row['Target 1']:,.2f}"
+                )
+
+                y3.metric(
+                    "Target 2",
+                    f"₹{row['Target 2']:,.2f}"
+                )
+
+                st.write(
+                    f"**News:** {row['News Sentiment']} | "
+                    f"**Results:** {row['Results Impact']}"
+                )
+
+                st.caption("Technical reasons: " + row["Reasons"])
                 st.caption("Data date: " + row["Date"])
+
+    # -------------------------------------------------
+    # COMPLETE SCANNER TABLE
+    # -------------------------------------------------
 
     st.divider()
     st.subheader("📋 Complete Scanner Results")
 
     filter_signal = st.selectbox(
         "Filter stocks",
-        ["ALL", "BUY CANDIDATE", "WAIT", "EXIT WATCH", "AVOID"]
+        [
+            "ALL",
+            "BUY CANDIDATE",
+            "WAIT",
+            "EXIT WATCH",
+            "AVOID"
+        ]
     )
 
     display_df = result_df.copy()
 
     if filter_signal != "ALL":
-        display_df = display_df[display_df["Signal"] == filter_signal]
+        if filter_signal == "AVOID":
+            display_df = display_df[
+                display_df["Final Decision"].astype(str).str.startswith("AVOID")
+            ]
+        else:
+            display_df = display_df[
+                display_df["Final Decision"] == filter_signal
+            ]
+
+    columns = [
+        "Stock", "Price", "Final Decision",
+        "Technical Score", "Combined Score",
+        "News Sentiment", "Results Impact",
+        "RSI", "Liquidity", "Stop Loss",
+        "Target 1", "Target 2"
+    ]
 
     st.dataframe(
-        display_df[
-            [
-                "Stock", "Price", "Signal", "Score", "RSI",
-                "Entry Low", "Entry High", "Stop Loss",
-                "Target 1", "Target 2"
-            ]
-        ],
+        display_df[columns],
         use_container_width=True,
         hide_index=True
     )
 
     st.download_button(
-        "⬇️ Download scan results",
+        "⬇️ Download complete scan",
         data=result_df.to_csv(index=False).encode("utf-8"),
-        file_name="marketmind_scan.csv",
+        file_name="marketmind_ai_scan.csv",
         mime="text/csv"
     )
 
-    # ================= NEWS + RESULTS =================
+    # -------------------------------------------------
+    # INDIVIDUAL STOCK INTELLIGENCE
+    # -------------------------------------------------
 
     st.divider()
-    st.subheader("📰 News & Company Results Impact")
-
-    st.caption(
-        "News and financial results are checked for the top 20 stocks "
-        "ranked by technical score. This keeps scanning practical."
-    )
-
-    candidates = result_df.head(20)["Stock"].tolist()
+    st.subheader("🔍 Detailed Stock Intelligence")
 
     selected_stock = st.selectbox(
-        "Select company for news and results analysis",
-        candidates,
-        key="news_stock"
+        "Choose a scanned stock",
+        result_df["Stock"].tolist(),
+        key="detail_stock"
     )
 
-    if st.button("Analyse News & Company Results", type="primary"):
+    detail = result_df[
+        result_df["Stock"] == selected_stock
+    ].iloc[0]
 
-        with st.spinner("Checking latest news and quarterly results..."):
+    st.markdown(f"### {selected_stock}")
 
-            articles = get_stock_news(selected_stock)
-            news_label, news_score = news_impact(articles)
-            financials = get_company_results(selected_stock)
+    p1, p2, p3 = st.columns(3)
 
-            st.session_state["news_data"] = articles
-            st.session_state["news_label"] = news_label
-            st.session_state["news_score"] = news_score
-            st.session_state["financial_data"] = financials
-            st.session_state["news_symbol"] = selected_stock
+    p1.metric("Current Reference Price", f"₹{detail['Price']:,.2f}")
+    p2.metric("Technical Score", f"{detail['Technical Score']}/6")
+    p3.metric("Combined Score", f"{detail['Combined Score']}/8")
 
-    if st.session_state.get("news_symbol") == selected_stock:
+    st.write("**Final Decision:**", detail["Final Decision"])
+    st.write("**Technical Reasons:**", detail["Reasons"])
+    st.write("**Liquidity:**", detail["Liquidity"])
+    st.write("**Average Daily Traded Value:**",
+             f"₹{detail['Avg Traded Value']:,.0f}")
 
-        articles = st.session_state.get("news_data", [])
-        news_label = st.session_state.get("news_label", "UNAVAILABLE")
-        financials = st.session_state.get("financial_data", {})
+    if selected_stock in news_results:
 
-        st.markdown(f"### {selected_stock}")
+        extra = news_results[selected_stock]
+        financials = extra["Financials"]
 
-        n1, n2, n3 = st.columns(3)
-        n1.metric("News Sentiment", news_label)
-        n2.metric("Revenue Growth", financials.get("Revenue Growth", "Unavailable"))
-        n3.metric("Profit Growth", financials.get("Profit Growth", "Unavailable"))
+        st.divider()
+        st.markdown("### 📰 News Impact")
 
-        st.write("**Company Results Impact:**", financials.get("Results Impact", "UNAVAILABLE"))
-        st.caption(financials.get("Results Detail", ""))
+        st.write("**News sentiment:**", extra["News Sentiment"])
 
-        if news_label == "POSITIVE":
-            st.success("News sentiment appears positive based on headline keywords.")
-        elif news_label == "NEGATIVE":
-            st.error("Negative keywords found in recent headlines. Review the news carefully.")
-        elif news_label == "NEWS UNAVAILABLE":
-            st.warning("News feed unavailable for this company.")
+        if extra["News Sentiment"] == "POSITIVE":
+            st.success("Positive headline keywords detected.")
+        elif extra["News Sentiment"] == "NEGATIVE":
+            st.error("Negative headline keywords detected. Review the stories.")
+        elif extra["News Sentiment"] == "UNAVAILABLE":
+            st.warning("No usable recent news was retrieved.")
         else:
-            st.info("News sentiment appears neutral or mixed.")
+            st.info("No clear positive or negative headline signal.")
 
-        st.markdown("**Recent headlines**")
-
-        if articles:
-            for article in articles:
-                st.markdown(f"- [{article['Headline']}]({article['Link']})")
+        if extra["Articles"]:
+            for article in extra["Articles"]:
+                st.markdown(
+                    f"- [{article['Headline']}]({article['Link']})"
+                )
                 st.caption(article["Published"])
         else:
-            st.write("No recent headlines retrieved.")
+            st.write("No qualifying recent headlines found.")
 
         st.caption(
-            "News sentiment is a simple headline-keyword estimate. "
-            "It does not understand the full context of an article."
+            "Headline sentiment is a simple keyword estimate. "
+            "It does not understand the full context of each article."
         )
 
-    st.divider()
-    st.subheader("🔍 Explain a Stock")
+        st.divider()
+        st.markdown("### 🏢 Quarterly Company Results")
 
-    explain_stock = st.selectbox(
-        "Choose any scanned stock",
-        result_df["Stock"].tolist(),
-        key="explain_stock"
+        f1, f2 = st.columns(2)
+
+        f1.metric("Revenue Growth QoQ", financials["Revenue QoQ"])
+        f2.metric("Profit Growth QoQ", financials["Profit QoQ"])
+
+        f3, f4 = st.columns(2)
+
+        f3.metric("Revenue Growth YoY", financials["Revenue YoY"])
+        f4.metric("Profit Growth YoY", financials["Profit YoY"])
+
+        st.write("**Results impact:**", financials["Results Impact"])
+        st.caption("Latest financial period: " + financials["Latest Period"])
+        st.caption(financials["Results Detail"])
+
+    else:
+        st.info(
+            "Automatic news and results analysis was limited to the "
+            "shortlisted stocks. This stock was not in that shortlist."
+        )
+
+    # -------------------------------------------------
+    # SIMPLE DECISION EXPLANATION
+    # -------------------------------------------------
+
+    st.divider()
+    st.subheader("🧠 What does this mean?")
+
+    if detail["Final Decision"] == "BUY CANDIDATE":
+        st.success(
+            "This stock passed the current technical and available "
+            "context filters. It is a research candidate, not an instruction "
+            "to buy immediately. Check live price, market conditions and risk."
+        )
+
+    elif detail["Final Decision"] == "EXIT WATCH":
+        st.warning(
+            "Weakness is visible in the technical trend. Review any existing "
+            "position and your predefined exit plan."
+        )
+
+    elif str(detail["Final Decision"]).startswith("AVOID"):
+        st.error(
+            "This stock failed one or more filters. Avoid treating it as "
+            "a current swing opportunity."
+        )
+
+    else:
+        st.info(
+            "The setup is not strong enough yet. Wait for clearer confirmation."
+        )
+
+    st.caption(
+        "Entry zone, stop-loss and targets are formula-based estimates "
+        "using recent volatility. They are not guaranteed prices."
     )
 
-    detail = result_df[result_df["Stock"] == explain_stock].iloc[0]
 
-    st.write("**Signal:**", detail["Signal"])
-    st.write("**Technical score:**", detail["Score"], "/6")
-    st.write("**RSI:**", detail["RSI"])
-    st.write("**Reason:**", detail["Reasons"])
-    st.write("**Data date:**", detail["Date"])
-
-
-# ================= DISCLAIMER =================
+# =====================================================
+# DISCLAIMER
+# =====================================================
 
 st.divider()
 
 st.warning(
-    "MarketMind AI is an experimental research scanner. "
-    "It may not discover every NSE/BSE security. Yahoo Finance data "
-    "can be delayed, incomplete or unavailable. News sentiment is "
-    "keyword-based and quarterly financial data may be incomplete. "
-    "Entry, stop-loss and targets are formula-based estimates, not "
-    "guaranteed prices. Paper-test signals before risking real money."
+    "MarketMind AI is an experimental research scanner. It cannot "
+    "guarantee discovery of every NSE/BSE security. Yahoo Finance data "
+    "may be delayed, incomplete or unavailable. News sentiment is "
+    "headline-keyword based, not full article understanding. Quarterly "
+    "financial data may be missing or reported on different schedules. "
+    "The scanner does not account for every corporate action, circuit "
+    "limit, event risk or market condition. Paper-test before risking "
+    "real money."
 )
 
-st.caption("MarketMind AI | NSE + BSE | Swing Trading Research")
+st.caption(
+    "MarketMind AI V2 | NSE + BSE | Swing Trading Research"
+)
