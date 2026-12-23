@@ -257,7 +257,7 @@ st.sidebar.header("Scanner Settings")
 scan_limit = st.sidebar.selectbox(
     "Maximum stocks to analyse",
     [25, 50, 100, 200],
-    index=1
+    index=3
 )
 
 refresh = st.sidebar.button(
